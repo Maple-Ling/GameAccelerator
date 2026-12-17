@@ -7,6 +7,9 @@ obj/
 cache.db
 games.json
 mihomo-config.yaml
+config.json
+subs-cache.json
+speedtest-error.log
 *.bak-*
 
 # 系统
