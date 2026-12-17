@@ -1,0 +1,12 @@
+# 英雄联盟 LOL（Riot 外服：日服 / 韩服 / 东南亚 / 台服）
+# 国服（腾讯）不需要加速，这里只覆盖 Riot 国际服域名。
+# 对局服务器 IP 由 Riot 动态下发，静态 CIDR 不可靠 → 主力是进程名规则。
+payload:
+  - DOMAIN-SUFFIX,leagueoflegends.com
+  - DOMAIN-SUFFIX,riotgames.com
+  - DOMAIN-SUFFIX,riotcdn.net
+  - DOMAIN-SUFFIX,riotclient.com
+  - DOMAIN-SUFFIX,lolesports.com
+  - DOMAIN-SUFFIX,lolstatic-a.akamaihd.net
+  - DOMAIN-SUFFIX,leagueoflegends.co.kr
+  - DOMAIN-SUFFIX,leagueoflegends.com.tw

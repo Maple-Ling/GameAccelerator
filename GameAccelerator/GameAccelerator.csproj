@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>1.1.0</Version>
+    <AssemblyName>GameAccelerator</AssemblyName>
+    <RootNamespace>GameAccelerator</RootNamespace>
+    <Product>无界游戏加速器</Product>
+    <AssemblyTitle>无界游戏加速器</AssemblyTitle>
+    <Description>只加速你勾选的游戏与服务的网络加速器</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 程序图标（同时嵌入资源供窗体标题栏使用） -->
+    <EmbeddedResource Include="app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- rules/ 下的域名规则随程序发布（rules 目录位于项目上一级）
+         legacy/ 是旧版遗留规则（已被新版替代、代码不引用），仅作存档，不随程序发布 -->
+    <None Include="..\rules\**\*" Exclude="..\rules\legacy\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>rules\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </None>
+    <!-- mihomo 内核：kernel/ 下的 exe 自动复制到输出目录的 bin\ 下 -->
+    <None Include="kernel\**\*" Condition="Exists('kernel')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>bin\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </None>
+    <!-- GeoIP 库：GEOIP,CN 规则需要它（随程序打包，避免首次启动时从 GitHub 下载失败） -->
+    <None Include="assets\geoip.metadb" Condition="Exists('assets\geoip.metadb')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>geoip.metadb</Link>
+    </None>
+    <!-- 自定义游戏图片（如有）随程序发布 -->
+    <None Include="images\**\*" Condition="Exists('images')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>images\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </None>
+  </ItemGroup>
+
+</Project>

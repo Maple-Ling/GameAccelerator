@@ -1,0 +1,11 @@
+# Apex 英雄（EA / Respawn）域名规则
+# 对局服务器 IP 由 AWS 动态下发，静态 CIDR 不可靠 → 主力是进程名规则
+# 这里只覆盖登录 / 匹配 / 反作弊 / 资源下载等域名
+payload:
+  - DOMAIN-SUFFIX,ea.com
+  - DOMAIN-SUFFIX,origin.com
+  - DOMAIN-SUFFIX,respawn.com
+  - DOMAIN-SUFFIX,apexlegends.com
+  - DOMAIN-SUFFIX,eaassets-a.akamaihd.net
+  - DOMAIN-SUFFIX,easyanticheat.net
+  - DOMAIN-SUFFIX,eac-cdn.easyanticheat.net

@@ -1,0 +1,9 @@
+# PUBG 域名规则（补充 IP 规则覆盖不到的域名）
+# 关键：BattlEye 反作弊服务器是域名，IP 不在 PUBG.yaml 的 CIDR 里，
+# 直连海外会超时，导致游戏卡在反作弊初始化 / 进不去
+payload:
+  - DOMAIN-SUFFIX,pubg.com
+  - DOMAIN-SUFFIX,battleye.com
+  - DOMAIN-SUFFIX,playbattlegrounds.com
+  - DOMAIN-SUFFIX,pubghelp.com
+  - DOMAIN-SUFFIX,pubg.qq.com

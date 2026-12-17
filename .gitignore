@@ -1,0 +1,18 @@
+# 构建输出
+dist/
+bin/
+obj/
+
+# 用户配置与缓存（运行时生成，不入库）
+cache.db
+games.json
+mihomo-config.yaml
+*.bak-*
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# Python 缓存
+__pycache__/
+*.pyc
