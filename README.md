@@ -2,7 +2,7 @@
 
 一款 Windows 平台的游戏网络加速器。只加速用户勾选的游戏与服务，不做全局代理。
 
-> **项目仓库**：<https://github.com/Maple-Ling/GameAccelerator>（私有仓库）
+> **项目仓库**：<https://github.com/Maple-Ling/GameAccelerator>
 > 后续同步 / 更新代码请推送至该仓库；本地目录 `D:/02_Projects/code/游戏加速器` 与远端 `origin` 对应。
 
 ## 它解决什么问题
@@ -47,14 +47,11 @@
 
 | 路径 | 说明 |
 |---|---|
-| `GameAccelerator/` | 源代码（C# / WinForms） |
+| `GameAccelerator/` | 源代码（C# / WinForms）及构建所需资源（内核、GeoIP、图标） |
 | `rules/` | 域名与 IP 规则集，随程序发布 |
-| `rules/legacy/` | 旧版规则存档，不随程序发布 |
-| `core/`、`crawl_src/`、`tools/` | 游戏 IP 抓取与规则生成脚本 |
-| `docs/` | 技术分析与方案文档 |
-| `dist/` | 构建输出 |
+| `dist/` | 构建输出（不入库） |
 
 ## 更多
 
-- 架构与模块说明见 [ARCHITECTURE.md](ARCHITECTURE.md)
 - 项目仓库：<https://github.com/Maple-Ling/GameAccelerator>
+- 发布包：<https://github.com/Maple-Ling/GameAccelerator/releases>

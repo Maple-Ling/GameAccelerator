@@ -12,6 +12,16 @@ subs-cache.json
 speedtest-error.log
 *.bak-*
 
+# 仅本地保留的分析/工具文件（不入仓库，仓库只保留可构建源码）
+docs/
+tools/
+core/
+crawl_src/
+ARCHITECTURE.md
+GameAccelerator/README.md
+rules/legacy/
+一键抓取游戏IP.bat
+
 # 系统
 .DS_Store
 Thumbs.db
