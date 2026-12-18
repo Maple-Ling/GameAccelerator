@@ -3188,14 +3188,88 @@ public partial class MainForm : Form
     {
         if (_suppressItemCheck) return;
 
+        // 加速中取消的是最后一个勾选项目：
+        // 不允许变成“没规则但 TUN 还开着的直连状态”（那等同于关加速）。
+        // 弹框确认：是 = 停止加速并取消勾选；否 = 保留勾选。
+        if (_mihomo?.IsRunning == true &&
+            e.CurrentValue == CheckState.Checked &&
+            e.NewValue == CheckState.Unchecked)
+        {
+            // 统计除当前项外还有几项处于勾选（不依赖 CheckedItems 在事件中的新旧状态）
+            int otherChecked = 0;
+            for (int i = 0; i < _lstItems.Items.Count; i++)
+            {
+                if (i == e.Index) continue;
+                if (_lstItems.Items[i].Checked) otherChecked++;
+            }
+            if (otherChecked == 0)
+            {
+                var r = MessageBox.Show(
+                    "这是最后一个正在加速的项目。\n\n" +
+                    "取消它就是不再加速了。\n\n" +
+                    "【是】停止加速\n【否】保留勾选，继续加速",
+                    "停止加速", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (r != DialogResult.Yes)
+                {
+                    e.NewValue = CheckState.Checked;
+                    return;
+                }
+            }
+        }
+
         // 等 ListView 真正更新完勾选状态后再同步
         BeginInvoke(new Action(async () =>
         {
             SyncSelectedItemsFromUi();
             SaveConfig();
             UpdateCheckedStatus();
-            if (_mihomo?.IsRunning == true) await ApplyConfigChangeAsync();
+            if (_mihomo?.IsRunning == true)
+            {
+                if (_cfg.SelectedItems.Count == 0)
+                {
+                    // 最后一个项目被取消：直接停止加速（不热重载成全部直连）
+                    _btnStart.Enabled = false;
+                    try { StopAcceleration(); }
+                    finally
+                    {
+                        _btnStart.Enabled = true;
+                        UpdateStartButtonText();
+                    }
+                }
+                else
+                {
+                    await ApplyConfigChangeAsync();
+                }
+            }
         }));
+    }
+
+    /// <summary>
+    /// 停止加速：停内核、记录会话、标记连接页断开、恢复按钮/状态/高亮。
+    /// 调用方负责按钮禁用与防重入（_starting）。
+    /// </summary>
+    private void StopAcceleration()
+    {
+        if (_mihomo == null) return;
+        RefreshBaseStatus();
+        _mihomo.Stop();
+        _mihomo = null;
+        // 内核一停，所有经 TUN 的连接都已断开：连接页立刻标记（保留历史）
+        try
+        {
+            _connMonitor?.MarkAllInactive();
+            _connMonitor?.SaveHistory();
+            if (_tabs?.SelectedIndex == 2) RefreshConnectionList();
+        }
+        catch { }
+        RecordSession(_sessionNode);
+        _sessionNode = "";
+        _lblTraffic.Text = "未加速";
+        _lblTraffic.ForeColor = Color.FromArgb(90, 90, 90);
+        _btnStart.Text = "🚀 开始加速";
+        _btnStart.BackColor = Color.FromArgb(40, 167, 69);
+        RefreshBaseStatus();
+        RefreshNodeHighlights();   // 取消正在加速节点的绿色高亮
     }
 
     /// <summary>加速中勾选/取消勾选项目 → 重新生成配置并热重载（不用重启内核）</summary>
@@ -3203,6 +3277,12 @@ public partial class MainForm : Form
     {
         if (_mihomo == null || !_mihomo.IsRunning) return;
         if (_applyingConfig) { _pendingConfigApply = true; return; }
+        // 防御：没有任何勾选项目时绝不热重载成“全部直连”，直接停止加速
+        if (_cfg.SelectedItems.Count == 0)
+        {
+            StopAcceleration();
+            return;
+        }
         _applyingConfig = true;
         try
         {
@@ -3216,11 +3296,14 @@ public partial class MainForm : Form
                 RefreshBaseStatus();
                 return;
             }
+            if (_mihomo == null || !_mihomo.IsRunning) return;
 
             await Task.Delay(400);
+            if (_mihomo == null || !_mihomo.IsRunning) return;
             if (!string.IsNullOrEmpty(nodeName))
                 await _mihomo.SelectNodeAsync(ConfigGenerator.MainGroupName, nodeName);
             await Task.Delay(200);
+            if (_mihomo == null || !_mihomo.IsRunning) return;
 
             var now = await _mihomo.GetGroupNowAsync(ConfigGenerator.MainGroupName);
             if (!string.IsNullOrEmpty(now)) _sessionNode = now;   // 以内核实际节点为准
@@ -3254,28 +3337,7 @@ public partial class MainForm : Form
 
             _starting = true;
             _btnStart.Enabled = false;
-            try
-            {
-                RefreshBaseStatus();
-                _mihomo.Stop();
-                _mihomo = null;
-                // 内核一停，所有经 TUN 的连接都已断开：连接页立刻标记（保留历史）
-                try
-                {
-                    _connMonitor?.MarkAllInactive();
-                    _connMonitor?.SaveHistory();
-                    if (_tabs?.SelectedIndex == 2) RefreshConnectionList();
-                }
-                catch { }
-                RecordSession(_sessionNode);
-                _sessionNode = "";
-                _lblTraffic.Text = "未加速";
-                _lblTraffic.ForeColor = Color.FromArgb(90, 90, 90);
-                _btnStart.Text = "🚀 开始加速";
-                _btnStart.BackColor = Color.FromArgb(40, 167, 69);
-                RefreshBaseStatus();
-                RefreshNodeHighlights();   // 取消正在加速节点的绿色高亮
-            }
+            try { StopAcceleration(); }
             finally
             {
                 _btnStart.Enabled = true;
@@ -3288,6 +3350,12 @@ public partial class MainForm : Form
         if (_nodes.Count == 0)
         {
             MessageBox.Show("还没有节点。\n请先在【节点】页填订阅或手动节点，点【刷新订阅节点】拉取后再加速。", "无法加速");
+            return;
+        }
+        // 没勾选任何加速项目时开 TUN 等于空转直连（等同于没加速），直接拦住
+        if (_lstItems.CheckedItems.Count == 0)
+        {
+            MessageBox.Show("还没有勾选要加速的项目。\n\n请在【选择加速项目】里至少勾选一项再开始加速。", "无法加速");
             return;
         }
 
