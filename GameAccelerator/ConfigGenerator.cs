@@ -42,10 +42,11 @@ public static class ConfigGenerator
         // warning 级别：info 会记录每条连接的详细信息，I/O 开销不小，
         // 而界面上根本看不到内核日志（只在失败时读 tail）
         sb.AppendLine("log-level: warning");
-        // strict：由内核判断是否需要查进程归属。
-        // always 是强制对每个连接都查（Windows 上要枚举系统句柄表），
-        // 进程名规则在 strict 下照样生效，always 属于过度配置。
-        sb.AppendLine("find-process-mode: strict");
+        // always：连接页需要看到每个连接所属的进程名。
+        // strict 只在规则里含 PROCESS-NAME 等情况才查进程；
+        // “绕过中国大陆”这类纯 GEOIP/MATCH 规则下 metadata.process 会是空的，
+        // 连接页就看不到是哪个程序在上网。测速探测配置（probeMode）不需要进程名，仍用 strict。
+        sb.AppendLine(probeMode ? "find-process-mode: strict" : "find-process-mode: always");
         sb.AppendLine();
 
         // TUN

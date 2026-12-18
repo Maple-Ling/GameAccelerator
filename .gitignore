@@ -9,6 +9,7 @@ games.json
 mihomo-config.yaml
 config.json
 subs-cache.json
+connection-history.json
 speedtest-error.log
 *.bak-*
 
