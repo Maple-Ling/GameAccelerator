@@ -526,7 +526,7 @@ public partial class MainForm : Form
             Location = new Point(50, 6), Size = new Size(150, 26),
             Font = new Font("Microsoft YaHei", 9), PlaceholderText = "程序 / 域名 / IP / 节点 / 规则"
         };
-        _txtConnSearch.TextChanged += (_, _) => RefreshConnectionList();
+        _txtConnSearch.TextChanged += (_, _) => RefreshConnectionList(preserveScroll: false);
         var lblConnRoute = new Label { Text = "走向:", Location = new Point(208, 9), Size = new Size(40, 20), Font = new Font("Microsoft YaHei", 9) };
         _cmbConnRoute = new ComboBox
         {
@@ -535,7 +535,7 @@ public partial class MainForm : Form
         };
         _cmbConnRoute.Items.AddRange(new object[] { "全部", "代理", "直连" });
         _cmbConnRoute.SelectedIndex = 0;
-        _cmbConnRoute.SelectedIndexChanged += (_, _) => RefreshConnectionList();
+        _cmbConnRoute.SelectedIndexChanged += (_, _) => RefreshConnectionList(preserveScroll: false);
         var lblConnState = new Label { Text = "状态:", Location = new Point(334, 9), Size = new Size(40, 20), Font = new Font("Microsoft YaHei", 9) };
         _cmbConnState = new ComboBox
         {
@@ -544,7 +544,7 @@ public partial class MainForm : Form
         };
         _cmbConnState.Items.AddRange(new object[] { "全部", "活动中", "已断开" });
         _cmbConnState.SelectedIndex = 0;
-        _cmbConnState.SelectedIndexChanged += (_, _) => RefreshConnectionList();
+        _cmbConnState.SelectedIndexChanged += (_, _) => RefreshConnectionList(preserveScroll: false);
         var lblConnProto = new Label { Text = "协议:", Location = new Point(460, 9), Size = new Size(40, 20), Font = new Font("Microsoft YaHei", 9) };
         _cmbConnProto = new ComboBox
         {
@@ -553,12 +553,12 @@ public partial class MainForm : Form
         };
         _cmbConnProto.Items.AddRange(new object[] { "全部", "TCP", "UDP" });
         _cmbConnProto.SelectedIndex = 0;
-        _cmbConnProto.SelectedIndexChanged += (_, _) => RefreshConnectionList();
+        _cmbConnProto.SelectedIndexChanged += (_, _) => RefreshConnectionList(preserveScroll: false);
 
         _chkConnFgOnly = new CheckBox { Text = "仅前台程序", Location = new Point(8, 44), Size = new Size(92, 22), Font = new Font("Microsoft YaHei", 9) };
-        _chkConnFgOnly.CheckedChanged += (_, _) => RefreshConnectionList();
+        _chkConnFgOnly.CheckedChanged += (_, _) => RefreshConnectionList(preserveScroll: false);
         _chkConnFgTop = new CheckBox { Text = "前台程序置顶", Location = new Point(104, 44), Size = new Size(110, 22), Font = new Font("Microsoft YaHei", 9) };
-        _chkConnFgTop.CheckedChanged += (_, _) => RefreshConnectionList();
+        _chkConnFgTop.CheckedChanged += (_, _) => RefreshConnectionList(preserveScroll: false);
         var btnConnRefresh = new Button { Text = "刷新", Size = new Size(56, 28), Location = new Point(220, 40) };
         btnConnRefresh.Click += (_, _) => _ = PollConnectionsNowAsync();
         var btnConnClear = new Button { Text = "清空历史", Size = new Size(76, 28), Location = new Point(282, 40) };
@@ -4666,14 +4666,14 @@ public partial class MainForm : Form
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         _connMonitor?.ClearInactive();
         _connMonitor?.SaveHistory(force: true);
-        RefreshConnectionList();
+        RefreshConnectionList(preserveScroll: false);
     }
 
     private void LstConnections_ColumnClick(object? sender, ColumnClickEventArgs e)
     {
         if (_connSortColumn == e.Column) _connSortAscending = !_connSortAscending;
         else { _connSortColumn = e.Column; _connSortAscending = true; }
-        RefreshConnectionList();
+        RefreshConnectionList(preserveScroll: false);
     }
 
     private void LstConnections_MouseUp(object? sender, MouseEventArgs e)
@@ -4689,6 +4689,10 @@ public partial class MainForm : Form
         {
             if (_txtConnSearch != null) _txtConnSearch.Text = it.Text;
         });
+        menu.Items.Add("🔍 只显示此目标", null, (_, _) =>
+        {
+            if (_txtConnSearch != null && it.SubItems.Count > 1) _txtConnSearch.Text = it.SubItems[1].Text;
+        });
         menu.Items.Add("📋 复制目标", null, (_, _) =>
         {
             try { if (it.SubItems.Count > 1) Clipboard.SetText(it.SubItems[1].Text); } catch { }
@@ -4700,8 +4704,8 @@ public partial class MainForm : Form
         menu.Show(_lstConnections, e.Location);
     }
 
-    /// <summary>按当前搜索/筛选/排序重建连接列表</summary>
-    private void RefreshConnectionList()
+    /// <summary>按当前搜索/筛选/排序重建连接列表（preserveScroll=true 时保持滚动位置，适合定时刷新）</summary>
+    private void RefreshConnectionList(bool preserveScroll = true)
     {
         if (_lstConnections == null || _lstConnections.IsDisposed) return;
         var all = _connMonitor?.GetSnapshot() ?? new List<ConnectionRecord>();
@@ -4737,59 +4741,94 @@ public partial class MainForm : Form
 
         var rows = SortConnections(q.ToList(), fg, fgTop);
 
-        // 记住选中行和滚动位置，避免每次刷新都跳回顶部
-        var selectedId = _lstConnections.SelectedItems.Count > 0 ? _lstConnections.SelectedItems[0].Tag as string : null;
-        int topIndex = _lstConnections.TopItem?.Index ?? 0;
+        // 表头排序箭头
+        for (int i = 0; i < ConnColNames.Length && i < _lstConnections.Columns.Count; i++)
+            _lstConnections.Columns[i].Text = ConnColNames[i] + (i == _connSortColumn ? (_connSortAscending ? " ↑" : " ↓") : "");
 
-        _lstConnections.BeginUpdate();
-        try
+        // 当前列表项与目标顺序逐项比对
+        int curCount = _lstConnections.Items.Count;
+        bool sameOrder = rows.Count == curCount;
+        if (sameOrder)
         {
-            _lstConnections.Items.Clear();
-            int selectedNewIndex = -1;
-            for (int i = 0; i < ConnColNames.Length && i < _lstConnections.Columns.Count; i++)
-                _lstConnections.Columns[i].Text = ConnColNames[i] + (i == _connSortColumn ? (_connSortAscending ? " ↑" : " ↓") : "");
-
             for (int i = 0; i < rows.Count; i++)
             {
-                var r = rows[i];
-                var proc = ProcNameOf(r);
-                string exitText = r.IsRejected
-                    ? "拦截"
-                    : (r.IsProxy ? (string.IsNullOrEmpty(r.Exit) ? "代理" : r.Exit) : "直连");
-                var lvi = new ListViewItem(proc) { Tag = r.Id };
-                lvi.SubItems.Add(r.Target);
-                lvi.SubItems.Add(r.Network.Length == 0 ? "-" : r.Network.ToUpperInvariant());
-                lvi.SubItems.Add(exitText);
-                lvi.SubItems.Add(r.RuleText);
-                lvi.SubItems.Add($"{AccelRecord.FormatBytesShort(r.Upload)}/{AccelRecord.FormatBytesShort(r.Download)}");
-                lvi.SubItems.Add(r.StartTime == default ? "-" : r.StartTime.ToString("HH:mm:ss"));
-                lvi.SubItems.Add(r.IsActive ? "活动中" : "已断开");
-
-                var tip = new System.Text.StringBuilder();
-                if (r.ProcessPath.Length > 0) tip.AppendLine("路径: " + r.ProcessPath);
-                tip.AppendLine("目标: " + r.Target +
-                    (r.DestinationIp.Length > 0 && r.Host.Length > 0 ? $" ({r.DestinationIp})" : ""));
-                if (r.Chains.Length > 0) tip.AppendLine("链路: " + r.Chains);
-                if (r.RuleText.Length > 0) tip.AppendLine("规则: " + r.RuleText);
-                tip.AppendLine($"开始: {r.StartTime:yyyy-MM-dd HH:mm:ss}" +
-                    (r.EndTime.HasValue ? $"\n结束: {r.EndTime:yyyy-MM-dd HH:mm:ss}" : ""));
-                tip.AppendLine($"流量: ↑{AccelRecord.FormatBytes(r.Upload)}  ↓{AccelRecord.FormatBytes(r.Download)}");
-                lvi.ToolTipText = tip.ToString().TrimEnd();
-
-                if (!r.IsActive) lvi.ForeColor = Color.FromArgb(130, 130, 130);
-                else if (r.IsProxy) lvi.ForeColor = Color.FromArgb(0, 115, 0);
-                else if (r.IsRejected) lvi.ForeColor = Color.FromArgb(190, 40, 40);
-
-                _lstConnections.Items.Add(lvi);
-                if (selectedId != null && r.Id == selectedId) selectedNewIndex = i;
+                if ((_lstConnections.Items[i].Tag as string) != rows[i].Id)
+                {
+                    sameOrder = false;
+                    break;
+                }
             }
-
-            if (selectedNewIndex >= 0 && selectedNewIndex < _lstConnections.Items.Count)
-                _lstConnections.Items[selectedNewIndex].Selected = true;
-            if (topIndex > 0 && topIndex < _lstConnections.Items.Count)
-                _lstConnections.TopItem = _lstConnections.Items[topIndex];
         }
-        finally { _lstConnections.EndUpdate(); }
+
+        if (sameOrder)
+        {
+            // 顺序完全一致：只原地刷新文本/颜色/提示，不 Clear、不重建 → 滚动位置/选中/焦点完全不动
+            _lstConnections.BeginUpdate();
+            try
+            {
+                for (int i = 0; i < rows.Count; i++)
+                    UpdateConnectionRow(_lstConnections.Items[i], rows[i]);
+            }
+            finally { _lstConnections.EndUpdate(); }
+        }
+        else if (rows.Count > curCount && IsItemPrefix(rows))
+        {
+            // 原有行完全保留、只在末尾新增（新连接多的时候常见）：追加即可，不打断滚动
+            _lstConnections.BeginUpdate();
+            try
+            {
+                for (int i = 0; i < curCount; i++)
+                    UpdateConnectionRow(_lstConnections.Items[i], rows[i]);
+                for (int i = curCount; i < rows.Count; i++)
+                    _lstConnections.Items.Add(CreateConnectionRow(rows[i]));
+            }
+            finally { _lstConnections.EndUpdate(); }
+        }
+        else
+        {
+            // 集合/顺序变了（新增插在中间、断开或筛选/排序变化）：重建列表，
+            // 定时刷新时按“原来最顶部的连接 Id”恢复滚动位置，避免强制跳回顶部/跳到别的行。
+            var topId = _lstConnections.TopItem?.Tag as string;
+            int oldTopIndex = _lstConnections.TopItem?.Index ?? 0;
+            var selectedIds = _lstConnections.SelectedItems.Cast<ListViewItem>()
+                .Select(i => i.Tag as string).Where(s => s != null).Cast<string>().ToList();
+            bool hadFocus = _lstConnections.Focused;
+
+            _lstConnections.BeginUpdate();
+            try
+            {
+                _lstConnections.Items.Clear();
+                foreach (var r in rows)
+                {
+                    var lvi = CreateConnectionRow(r);
+                    if (selectedIds.Contains(r.Id)) lvi.Selected = true;
+                    _lstConnections.Items.Add(lvi);
+                }
+            }
+            finally { _lstConnections.EndUpdate(); }
+
+            if (preserveScroll && _lstConnections.Items.Count > 0)
+            {
+                ListViewItem? restoreTop = null;
+                if (!string.IsNullOrEmpty(topId))
+                {
+                    foreach (ListViewItem it in _lstConnections.Items)
+                    {
+                        if ((it.Tag as string) == topId) { restoreTop = it; break; }
+                    }
+                }
+                if (restoreTop == null && oldTopIndex > 0)
+                    restoreTop = _lstConnections.Items[Math.Min(oldTopIndex, _lstConnections.Items.Count - 1)];
+                if (restoreTop != null)
+                {
+                    try { _lstConnections.TopItem = restoreTop; } catch { }
+                }
+            }
+            if (hadFocus)
+            {
+                try { _lstConnections.Focus(); } catch { }
+            }
+        }
 
         // 状态信息
         int activeCount = all.Count(r => r.IsActive);
@@ -4800,6 +4839,57 @@ public partial class MainForm : Form
             : (all.Count > 0 ? $"未加速：仅显示历史（{all.Count} 条）" : "未加速：暂无连接记录");
         if (running && !string.IsNullOrEmpty(_connMonitor?.LastError)) info += " · 读取失败";
         _lblConnInfo.Text = info;
+    }
+
+    /// <summary>当前列表项是否正好是目标顺序的前缀</summary>
+    private bool IsItemPrefix(List<ConnectionRecord> rows)
+    {
+        var count = Math.Min(_lstConnections.Items.Count, rows.Count);
+        for (int i = 0; i < count; i++)
+            if ((_lstConnections.Items[i].Tag as string) != rows[i].Id) return false;
+        return true;
+    }
+
+    /// <summary>创建一行连接记录（8 列）</summary>
+    private static ListViewItem CreateConnectionRow(ConnectionRecord r)
+    {
+        var lvi = new ListViewItem(ProcNameOf(r)) { Tag = r.Id };
+        for (int i = 1; i < ConnColNames.Length; i++) lvi.SubItems.Add("");
+        UpdateConnectionRow(lvi, r);
+        return lvi;
+    }
+
+    /// <summary>原地更新一行连接记录的显示内容（不改变列表顺序与滚动）</summary>
+    private static void UpdateConnectionRow(ListViewItem lvi, ConnectionRecord r)
+    {
+        var proc = ProcNameOf(r);
+        string exitText = r.IsRejected
+            ? "拦截"
+            : (r.IsProxy ? (string.IsNullOrEmpty(r.Exit) ? "代理" : r.Exit) : "直连");
+        lvi.Text = proc;
+        lvi.SubItems[1].Text = r.Target;
+        lvi.SubItems[2].Text = r.Network.Length == 0 ? "-" : r.Network.ToUpperInvariant();
+        lvi.SubItems[3].Text = exitText;
+        lvi.SubItems[4].Text = r.RuleText;
+        lvi.SubItems[5].Text = $"{AccelRecord.FormatBytesShort(r.Upload)}/{AccelRecord.FormatBytesShort(r.Download)}";
+        lvi.SubItems[6].Text = r.StartTime == default ? "-" : r.StartTime.ToString("HH:mm:ss");
+        lvi.SubItems[7].Text = r.IsActive ? "活动中" : "已断开";
+
+        var tip = new System.Text.StringBuilder();
+        if (r.ProcessPath.Length > 0) tip.AppendLine("路径: " + r.ProcessPath);
+        tip.AppendLine("目标: " + r.Target +
+            (r.DestinationIp.Length > 0 && r.Host.Length > 0 ? $" ({r.DestinationIp})" : ""));
+        if (r.Chains.Length > 0) tip.AppendLine("链路: " + r.Chains);
+        if (r.RuleText.Length > 0) tip.AppendLine("规则: " + r.RuleText);
+        tip.AppendLine($"开始: {r.StartTime:yyyy-MM-dd HH:mm:ss}" +
+            (r.EndTime.HasValue ? $"\n结束: {r.EndTime:yyyy-MM-dd HH:mm:ss}" : ""));
+        tip.AppendLine($"流量: ↑{AccelRecord.FormatBytes(r.Upload)}  ↓{AccelRecord.FormatBytes(r.Download)}");
+        lvi.ToolTipText = tip.ToString().TrimEnd();
+
+        if (!r.IsActive) lvi.ForeColor = Color.FromArgb(130, 130, 130);
+        else if (r.IsRejected) lvi.ForeColor = Color.FromArgb(190, 40, 40);
+        else if (r.IsProxy) lvi.ForeColor = Color.FromArgb(0, 115, 0);
+        else lvi.ForeColor = SystemColors.WindowText;
     }
 
     /// <summary>连接页排序：按列排序，可选前台程序置顶；默认活动在前</summary>
