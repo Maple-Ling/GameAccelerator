@@ -2118,15 +2118,19 @@ public partial class MainForm : Form
         _lstHistory.EnsureVisible(0);
     }
 
-    /// <summary>用户在加速记录里选中某一行时，它就成为默认加速目标（未加速时）</summary>
+    /// <summary>
+    /// 用户在加速记录里选中某一行时，把它同步为当前目标节点：
+    /// 加速中——选中正在加速的节点时按钮回到「停止加速」，选别的节点时是「更换加速」；
+    /// 未加速——它就是下一次默认加速的节点。
+    /// </summary>
     private void LstHistory_SelectedIndexChanged(object? sender, EventArgs e)
     {
-        if (_mihomo?.IsRunning == true) return;
         if (_lstHistory.SelectedItems.Count == 0) return;
         if (_lstHistory.SelectedItems[0].Tag is not AccelRecord rec) return;
         if (!_nodes.Any(n => n.Name == rec.NodeName)) return;
-        if (_cfg.SelectedNode == rec.NodeName) return;
         _cfg.SelectedNode = rec.NodeName;
+        // 同步节点列表选中：找不到（被搜索/过滤隐藏）时会清掉旧选中，
+        // CurrentNode 会回退到正在加速的节点（或 _cfg.SelectedNode），按钮不会卡在“更换加速”。
         SelectNodeInList(rec.NodeName);
         UpdateStartButtonText();
     }
@@ -3177,37 +3181,33 @@ public partial class MainForm : Form
     private bool _suppressItemCheck; // 重建列表时抑制勾选事件
     private bool _suppressNodeChange; // 重建节点下拉框时抑制切换事件
     private bool _applyingConfig;    // 防重入：配置热更新中
+    private bool _pendingConfigApply; // 热更新中又有勾选变化 → 结束后再应用一次
 
-    /// <summary>勾选拦截：加速中只能加、不能取消；勾选变化后热更新配置</summary>
+    /// <summary>勾选变化：加速中也立即生效（可随时加选 / 取消项目），热更新配置</summary>
     private void LstItems_ItemCheck(object? sender, ItemCheckEventArgs e)
     {
         if (_suppressItemCheck) return;
-
-        // 加速中禁止取消勾选
-        if (_mihomo?.IsRunning == true && e.CurrentValue == CheckState.Checked && e.NewValue == CheckState.Unchecked)
-        {
-            e.NewValue = CheckState.Checked;
-            RefreshBaseStatus();
-            return;
-        }
 
         // 等 ListView 真正更新完勾选状态后再同步
         BeginInvoke(new Action(async () =>
         {
             SyncSelectedItemsFromUi();
+            SaveConfig();
             UpdateCheckedStatus();
             if (_mihomo?.IsRunning == true) await ApplyConfigChangeAsync();
         }));
     }
 
-    /// <summary>加速中勾选新项目 → 重新生成配置并热重载（不用重启内核）</summary>
+    /// <summary>加速中勾选/取消勾选项目 → 重新生成配置并热重载（不用重启内核）</summary>
     private async Task ApplyConfigChangeAsync()
     {
-        if (_mihomo == null || !_mihomo.IsRunning || _applyingConfig) return;
+        if (_mihomo == null || !_mihomo.IsRunning) return;
+        if (_applyingConfig) { _pendingConfigApply = true; return; }
         _applyingConfig = true;
         try
         {
-            var nodeName = CurrentNode?.Name;
+            // 用正在加速的节点，不能用节点列表选中（可能被用户点到别的）
+            var nodeName = !string.IsNullOrEmpty(_sessionNode) ? _sessionNode : CurrentNode?.Name;
             File.WriteAllText(_mihomoConfigPath, ConfigGenerator.Generate(_cfg, _nodes, _items, nodeName));
 
             var (ok, msg) = await _mihomo.ReloadConfigAsync();
@@ -3227,7 +3227,15 @@ public partial class MainForm : Form
             RefreshBaseStatus();
             RefreshNodeHighlights();   // 正在加速的节点标绿
         }
-        finally { _applyingConfig = false; }
+        finally
+        {
+            _applyingConfig = false;
+            if (_pendingConfigApply)
+            {
+                _pendingConfigApply = false;
+                _ = ApplyConfigChangeAsync();
+            }
+        }
     }
 
     private async void BtnStart_Click(object? sender, EventArgs e)

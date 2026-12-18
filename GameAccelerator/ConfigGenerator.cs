@@ -213,7 +213,10 @@ public static class ConfigGenerator
             }
             else
             {
+                // 显式写 MATCH,DIRECT，避免空 rules 导致 mihomo 行为不确定
                 sb.AppendLine("# 未勾选任何加速项（全部直连）");
+                sb.AppendLine("rules:");
+                sb.AppendLine("  - MATCH,DIRECT");
             }
         }
         else
