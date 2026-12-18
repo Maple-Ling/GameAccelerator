@@ -125,6 +125,10 @@ public partial class MainForm : Form
     private ScrollableListView _lstHistory = null!;
     /// <summary>右键点在“加速记录”上的那一行（备注默认作用于它）</summary>
     private ListViewItem? _histRightItem;
+    /// <summary>启动首次填充节点列表时不自动选中，改由加速记录第一行决定默认目标</summary>
+    private bool _startupNodeSelectPending;
+    /// <summary>启动时选中并聚焦“加速记录”第一行</summary>
+    private bool _startupHistorySelectPending;
     /// <summary>右键点在“订阅列表”上的那一行（右键菜单的“更新此订阅”作用于它）</summary>
     private ListViewItem? _subRightItem;
     /// <summary>是否正在更新订阅（防止重复点击/并发拉取）</summary>
@@ -215,6 +219,17 @@ public partial class MainForm : Form
         // 比“窗口出现了、点节点页卡 600ms”体验好得多。
         WarmNodePage();
         base.OnShown(e);
+        // 启动后把焦点放在加速记录第一行（默认加速目标）
+        try
+        {
+            if (_lstHistory != null && !_lstHistory.IsDisposed &&
+                _lstHistory.SelectedItems.Count > 0 &&
+                _lstHistory.SelectedItems[0].Tag is AccelRecord)
+            {
+                _lstHistory.Focus();
+            }
+        }
+        catch { }
     }
 
     /// <summary>从嵌入资源加载窗口图标</summary>
@@ -361,6 +376,7 @@ public partial class MainForm : Form
             Dock = DockStyle.Fill,
             View = View.Details,
             FullRowSelect = true,
+            HideSelection = false,
             Font = new Font("Microsoft YaHei", 9)
         };
         _lstHistory.SmallImageList = _flagIcons;   // 行首图标位 = 地区旗帜（与节点列表共用图标集）
@@ -373,6 +389,7 @@ public partial class MainForm : Form
         _lstHistory.Columns.Add("总时长 / 总流量", 165);
         _lstHistory.Columns.Add("备注", 130);
         _lstHistory.DoubleClick += (_, _) => StartFromHistoryAsync();
+        _lstHistory.SelectedIndexChanged += LstHistory_SelectedIndexChanged;
         _lstHistory.MouseUp += (_, e) =>
         {
             if (e.Button == MouseButtons.Right) _histRightItem = _lstHistory.GetItemAt(e.X, e.Y);
@@ -662,9 +679,15 @@ public partial class MainForm : Form
             SaveConfig();
         }
 
-        // 优先自动选中上次加速的节点
-        if (!string.IsNullOrEmpty(_cfg.LastAccelNode))
-            _cfg.SelectedNode = _cfg.LastAccelNode;
+        // 默认加速目标：加速记录里显示的第一个（置顶优先，再按开始时间），
+        // 而不是节点列表第一项；记录为空时退回上次加速节点。
+        if (reloadNodes)
+        {
+            var preferred = DefaultStartNodeName(mustExistInNodes: false);
+            if (!string.IsNullOrEmpty(preferred)) _cfg.SelectedNode = preferred;
+            _startupNodeSelectPending = true;
+            _startupHistorySelectPending = true;
+        }
 
         // 恢复上次保存的订阅节点数（重启后订阅列表直接显示 x 个，不需要联网）
         if (_cfg.SubNodeCounts.Count > 0)
@@ -983,6 +1006,19 @@ public partial class MainForm : Form
         else RefreshNodeCombo();
         // 节点数可能变了，刷新筛选下拉里的数量
         RebuildFilterCombo();
+
+        // 启动默认目标 = 加速记录里第一个可用节点（没有则退回上次加速节点）
+        if (_startupNodeSelectPending)
+        {
+            var def = DefaultStartNodeName(mustExistInNodes: true);
+            if (def.Length > 0) _cfg.SelectedNode = def;
+            _startupNodeSelectPending = false;
+        }
+        if (_startupHistorySelectPending)
+        {
+            _startupHistorySelectPending = false;
+            SelectFirstHistoryRow();
+        }
     }
 
     /// <summary>当前进程是否有管理员权限（TUN 模式必需）</summary>
@@ -1050,7 +1086,17 @@ public partial class MainForm : Form
     private void RefreshBaseStatus()
     {
         if (_lblStatus == null || _lblStatus.IsDisposed) return;
-        var text = _mihomo?.IsRunning == true ? "状态：加速中" : "状态：未加速";
+        string text;
+        if (_mihomo?.IsRunning == true)
+        {
+            // 加速中把正在使用的节点显示在状态栏，方便一眼确认当前出口
+            var node = string.IsNullOrEmpty(_sessionNode) ? "" : SessionNodeLabel();
+            text = node.Length > 0 ? $"状态：加速中 · 节点：{node}" : "状态：加速中";
+        }
+        else
+        {
+            text = "状态：未加速";
+        }
         if (_lblStatus.Text == text) return;   // 避免无意义重绘
         _lblStatus.Text = text;
     }
@@ -1400,7 +1446,8 @@ public partial class MainForm : Form
             if ((it.Tag as NodeInfo)?.Name is { } nm) keepNames.Add(nm);
         // 加速中不用 _cfg.SelectedNode 兜底：那是上次保存的旧节点，
         // 会把用户刚点空白取消的选中又加回来，按钮跟着变回「更换」。
-        if (keepNames.Count == 0 && _mihomo == null && !string.IsNullOrEmpty(_cfg.SelectedNode))
+        // 启动首次填充也不自动选：默认目标由加速记录第一行决定。
+        if (!_startupNodeSelectPending && keepNames.Count == 0 && _mihomo == null && !string.IsNullOrEmpty(_cfg.SelectedNode))
             keepNames.Add(_cfg.SelectedNode);
         var topName = (lv.TopItem?.Tag as NodeInfo)?.Name;
         var topIndex = lv.TopItem?.Index ?? 0;
@@ -1426,7 +1473,8 @@ public partial class MainForm : Form
             // 只有无过滤时才自动选第一个，避免搜索/过滤把当前节点挤掉后悄悄换节点
             // 加速中不自动选第一个：用户点空白就是为了取消选中、恢复「停止加速」按钮，
             // 自动选中会把选中又加回去。
-            if (lv.SelectedItems.Count == 0 && lv.Items.Count > 0 && !HasNodeFilter && _mihomo == null)
+            // 启动首次填充也不自动选第一个（默认目标由加速记录第一行决定）。
+            if (lv.SelectedItems.Count == 0 && lv.Items.Count > 0 && !HasNodeFilter && _mihomo == null && !_startupNodeSelectPending)
                 lv.Items[0].Selected = true;
 
             // 恢复滚动位置
@@ -2037,6 +2085,50 @@ public partial class MainForm : Form
         {
             return url.Length > 26 ? url[..12] + "****" + url[^6..] : "****";
         }
+    }
+
+    /// <summary>加速记录按界面显示顺序排序：置顶的在前，其余按开始时间新到旧</summary>
+    private IEnumerable<AccelRecord> OrderedHistory()
+        => _cfg.AccelRecords.OrderByDescending(r => r.Pinned).ThenByDescending(r => r.StartTime);
+
+    /// <summary>
+    /// 默认加速节点：加速记录里显示的第一个可用节点（置顶优先，再按开始时间），
+    /// 找不到时退回上次加速节点；都没有则返回空串。
+    /// </summary>
+    private string DefaultStartNodeName(bool mustExistInNodes)
+    {
+        foreach (var r in OrderedHistory())
+        {
+            if (!mustExistInNodes || _nodes.Any(n => n.Name == r.NodeName)) return r.NodeName;
+        }
+        if (!string.IsNullOrEmpty(_cfg.LastAccelNode) &&
+            (!mustExistInNodes || _nodes.Any(n => n.Name == _cfg.LastAccelNode)))
+            return _cfg.LastAccelNode;
+        return "";
+    }
+
+    /// <summary>启动时选中加速记录第一行（它对应的就是默认加速目标）</summary>
+    private void SelectFirstHistoryRow()
+    {
+        if (_lstHistory == null || _lstHistory.IsDisposed) return;
+        if (_lstHistory.Items.Count == 0 || _lstHistory.Items[0].Tag is not AccelRecord) return;
+        _lstHistory.SelectedItems.Clear();
+        _lstHistory.Items[0].Selected = true;
+        _lstHistory.Items[0].Focused = true;
+        _lstHistory.EnsureVisible(0);
+    }
+
+    /// <summary>用户在加速记录里选中某一行时，它就成为默认加速目标（未加速时）</summary>
+    private void LstHistory_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        if (_mihomo?.IsRunning == true) return;
+        if (_lstHistory.SelectedItems.Count == 0) return;
+        if (_lstHistory.SelectedItems[0].Tag is not AccelRecord rec) return;
+        if (!_nodes.Any(n => n.Name == rec.NodeName)) return;
+        if (_cfg.SelectedNode == rec.NodeName) return;
+        _cfg.SelectedNode = rec.NodeName;
+        SelectNodeInList(rec.NodeName);
+        UpdateStartButtonText();
     }
 
     /// <summary>刷新加速记录列表（节点 / 时长 / 流量）</summary>
@@ -3222,6 +3314,8 @@ public partial class MainForm : Form
 
             // 生成配置（把用户选中的节点放在 select 组第一位，默认就选它）
             var wantedNode = CurrentNode?.Name;
+            if (string.IsNullOrEmpty(wantedNode))
+                wantedNode = DefaultStartNodeName(mustExistInNodes: true);
             var yaml = ConfigGenerator.Generate(_cfg, _nodes, _items, wantedNode);
             File.WriteAllText(_mihomoConfigPath, yaml);
 
